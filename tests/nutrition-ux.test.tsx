@@ -1,19 +1,25 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import NutritionPage from '../components/NutritionPage';
+import type { Recipe } from '../types';
 
 const noop = () => {};
 
-const renderNutritionPage = (recipeZoneFilter: '🟢 Green' | '🟡 Yellow' | '🔴 Red' | 'All' | null = 'All') => render(
+const renderNutritionPage = (
+  recipeZoneFilter: '🟢 Green' | '🟡 Yellow' | '🔴 Red' | 'All' | null = 'All',
+  onRecipeZoneFilterChange: (zone: '🟢 Green' | '🟡 Yellow' | '🔴 Red' | 'All') => void = noop,
+  onCategoryFilterChange: (category: Recipe['category'] | 'All') => void = noop,
+) => render(
   <MemoryRouter><NutritionPage
     fatigueZone={null}
     recipeZoneFilter={recipeZoneFilter}
     recipeCategoryFilter="All"
     recipeSearchQuery=""
-    onRecipeZoneFilterChange={noop}
-    onCategoryFilterChange={noop}
+    onRecipeZoneFilterChange={onRecipeZoneFilterChange}
+    onCategoryFilterChange={onCategoryFilterChange}
     onSearchChange={noop}
   /></MemoryRouter>
 );
@@ -42,5 +48,50 @@ describe('Nutrition UX', () => {
       'The "Crash" Shake',
       'Hydrating Watermelon & Mint Cooler',
     ]);
+  });
+
+  it('moves the energy-zone filter with arrow keys and keeps a single Tab stop', async () => {
+    const onRecipeZoneFilterChange = vi.fn();
+    renderNutritionPage('All', onRecipeZoneFilterChange);
+
+    const user = userEvent.setup();
+    const zoneGroup = screen.getByRole('radiogroup', { name: 'Nutrition energy zone filter' });
+    const allRadio = within(zoneGroup).getByRole('radio', { name: 'All' });
+    const greenRadio = within(zoneGroup).getByRole('radio', { name: '🟢 Green' });
+    const redRadio = within(zoneGroup).getByRole('radio', { name: '🔴 Red' });
+
+    expect(allRadio).toHaveAttribute('tabindex', '0');
+    expect(greenRadio).toHaveAttribute('tabindex', '-1');
+
+    allRadio.focus();
+    await user.keyboard('{ArrowRight}');
+
+    expect(onRecipeZoneFilterChange).toHaveBeenCalledWith('🟢 Green');
+    expect(greenRadio).toHaveFocus();
+
+    allRadio.focus();
+    await user.keyboard('{ArrowLeft}');
+
+    expect(onRecipeZoneFilterChange).toHaveBeenCalledWith('🔴 Red');
+    expect(redRadio).toHaveFocus();
+  });
+
+  it('moves the recipe category filter with arrow keys and keeps a single Tab stop', async () => {
+    const onCategoryFilterChange = vi.fn();
+    renderNutritionPage('All', undefined, onCategoryFilterChange);
+
+    const user = userEvent.setup();
+    const categoryGroup = screen.getByRole('radiogroup', { name: 'Recipe category filter' });
+    const allRadio = within(categoryGroup).getByRole('radio', { name: 'All' });
+    const highProteinRadio = within(categoryGroup).getByRole('radio', { name: 'High Protein' });
+
+    expect(allRadio).toHaveAttribute('tabindex', '0');
+    expect(highProteinRadio).toHaveAttribute('tabindex', '-1');
+
+    allRadio.focus();
+    await user.keyboard('{ArrowRight}');
+
+    expect(onCategoryFilterChange).toHaveBeenCalledWith('High Protein');
+    expect(highProteinRadio).toHaveFocus();
   });
 });
