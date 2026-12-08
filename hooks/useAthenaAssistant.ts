@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type React from 'react';
-import type { CancerTypeOption, ChatContext, ChatMessage } from '../types';
+import type { CancerTypeOption, ChatContext, ChatMessage, DietaryRestrictions } from '../types';
 import { nextPostClearTimestamp, type FatigueState } from './useFatigueState';
 import type { AthenaRetryRequest, AthenaSessionState, AthenaTurnMessage, PendingAthenaRequest } from './useAthenaSession';
 import { getGeminiStreamingResponsePayload, isAthenaStreamAbort } from '../services/geminiService';
@@ -16,13 +16,15 @@ import {
   isTopicPivotToPlainChat,
   isUnusableScoreAnswer,
 } from '../utils/athenaTurnIntent';
+import { ATHENA_MAX_HISTORY_MESSAGES, ATHENA_MAX_MESSAGE_CHARS, ATHENA_MAX_TOTAL_CHARS } from '../utils/athenaLimits';
+import { deriveRecipeConstraints, dietaryRestrictionsFrom } from '../utils/athenaRecommendations';
 
-const MAX_CLIENT_HISTORY_MESSAGES = 32;
 
 export const INTERRUPTED_REPLY_TEXT =
   'The reply was interrupted before Athena finished. Your message is safe — tap Retry when you are ready.';
 
-export const JUST_A_CHAT_GREETING = "I'm here — tell me what's on your mind today.";
+export const JUST_A_CHAT_GREETING =
+  "Tell me what's going on. Do you want to chat about your treatment, or just have a vent about something?";
 
 const bandWord = (score: number) => getFatigueZone(score).split(' ')[1] ?? '';
 
@@ -51,6 +53,35 @@ export const heldRequestContent = (
           .filter((message) => message.role === 'user' && !message.localOnly && message.content.trim())
           .map((message) => message.content);
   return [held.originalPrompt, ...intervening, ...(finalReply ? [finalReply] : [])].join('\n\n');
+};
+
+const SHORTENED_REPLY_TEXT = '(Earlier reply shortened to save space.)';
+const CLIPPED_GAP = '\n\n(…)\n\n';
+
+/** Keeps the start (often the original ask) and the end of an over-long turn. */
+const clipKeepingEnds = (content: string, max: number): string => {
+  if (content.length <= max) return content;
+  const head = Math.floor((max - CLIPPED_GAP.length) / 2);
+  return `${content.slice(0, head)}${CLIPPED_GAP}${content.slice(-(max - CLIPPED_GAP.length - head))}`;
+};
+
+/**
+ * Food restrictions from everything the person has said in this chat. The
+ * request history may be trimmed to fit the size limits, so these travel
+ * separately in the request context and the server adds them to the
+ * restrictions it reads from the history. Nothing is written in the
+ * person's name.
+ */
+export const requestDietaryRestrictions = (
+  transcript: readonly AthenaTurnMessage[],
+  finalUserContent: string,
+): DietaryRestrictions | undefined => {
+  const userTurns = [
+    ...transcript.filter((message) => message.role === 'user' && !message.localOnly && message.content.trim()),
+    { role: 'user', content: finalUserContent },
+  ];
+  const restrictions = dietaryRestrictionsFrom(deriveRecipeConstraints(userTurns));
+  return Object.keys(restrictions).length ? restrictions : undefined;
 };
 
 export const buildRequestHistory = (
@@ -83,7 +114,24 @@ export const buildRequestHistory = (
   }
   push({ role: 'user', content: finalUserContent });
 
-  const bounded = turns.length > MAX_CLIENT_HISTORY_MESSAGES ? turns.slice(-MAX_CLIENT_HISTORY_MESSAGES) : turns;
+  // Stay inside the server's limits: the newest 32 turns, no single message
+  // over the per-message cap (merged turns can grow past it), Athena's oldest
+  // replies shortened first, then the oldest turns dropped until it fits.
+  // Food restrictions from trimmed turns travel separately in the request
+  // context (requestDietaryRestrictions).
+  const bounded = (turns.length > ATHENA_MAX_HISTORY_MESSAGES ? turns.slice(-ATHENA_MAX_HISTORY_MESSAGES) : turns).map(
+    (turn) => ({ ...turn, content: clipKeepingEnds(turn.content, ATHENA_MAX_MESSAGE_CHARS) }),
+  );
+  let totalChars = bounded.reduce((sum, turn) => sum + turn.content.length, 0);
+  for (let index = 0; index < bounded.length - 1 && totalChars > ATHENA_MAX_TOTAL_CHARS; index += 1) {
+    const turn = bounded[index];
+    if (turn.role !== 'model' || turn.content.length <= SHORTENED_REPLY_TEXT.length) continue;
+    totalChars -= turn.content.length - SHORTENED_REPLY_TEXT.length;
+    bounded[index] = { ...turn, content: SHORTENED_REPLY_TEXT };
+  }
+  while (bounded.length > 1 && totalChars > ATHENA_MAX_TOTAL_CHARS) {
+    totalChars -= bounded.shift()!.content.length;
+  }
   // The provider expects the conversation to open with the person.
   while (bounded.length > 1 && bounded[0].role !== 'user') bounded.shift();
   return bounded;
@@ -91,6 +139,11 @@ export const buildRequestHistory = (
 
 const clearFatiguePrompts = (messages: AthenaTurnMessage[]) =>
   messages.map((message) => (message.requiresFatiguePrompt ? { ...message, requiresFatiguePrompt: false } : message));
+
+export interface SelectScoreOptions {
+  /** Record the score but leave a held catalogue request unsent (used offline). */
+  holdPendingRequest?: boolean;
+}
 
 export interface UseAthenaAssistantOptions {
   session: AthenaSessionState;
@@ -105,8 +158,8 @@ export interface AthenaAssistantController {
   staleLabel: string | null;
   sendMessage: (overrideText?: string) => void;
   startJustAChat: () => void;
-  selectScore: (score: number) => void;
-  confirmStaleScore: () => void;
+  selectScore: (score: number, options?: SelectScoreOptions) => void;
+  confirmStaleScore: (options?: SelectScoreOptions) => void;
   skipCheckIn: () => void;
   retryTurn: (messageId: string) => void;
   canRetry: (messageId: string) => boolean;
@@ -183,6 +236,7 @@ export const useAthenaAssistant = ({
       const answeredIndex = transcriptBefore.findIndex((message) => message.id === retryRequest.userTurnId);
       const historyBase = answeredIndex >= 0 ? transcriptBefore.slice(0, answeredIndex) : transcriptBefore;
       const history = buildRequestHistory(historyBase, retryRequest.requestContent);
+      const dietaryRestrictions = requestDietaryRestrictions(historyBase, retryRequest.requestContent);
       const exclusions = retryRequest.suppressRecommendations
         ? { excludedMovementIds: [], excludedRecipeIds: [] }
         : getSwapExclusions(retryRequest.intentText, historyBase);
@@ -208,6 +262,7 @@ export const useAthenaAssistant = ({
         cancerType,
         ...(exclusions.excludedMovementIds.length ? { excludedMovementIds: exclusions.excludedMovementIds } : {}),
         ...(exclusions.excludedRecipeIds.length ? { excludedRecipeIds: exclusions.excludedRecipeIds } : {}),
+        ...(dietaryRestrictions ? { dietaryRestrictions } : {}),
       };
 
       const updatePlaceholder = (update: (message: AthenaTurnMessage) => AthenaTurnMessage) => {
@@ -287,7 +342,8 @@ export const useAthenaAssistant = ({
   const sendMessage = useCallback(
     (overrideText?: string) => {
       const text = (overrideText ?? input).trim();
-      if (!text || isLoading) return;
+      // Over the server's per-message limit: keep the draft so it can be shortened.
+      if (!text || isLoading || text.length > ATHENA_MAX_MESSAGE_CHARS) return;
 
       const userTurnId = nextId('user');
       const userMessage: AthenaTurnMessage = { id: userTurnId, role: 'user', content: text };
@@ -433,11 +489,12 @@ export const useAthenaAssistant = ({
   );
 
   const selectScore = useCallback(
-    (score: number) => {
+    (score: number, options: SelectScoreOptions = {}) => {
       const previousScore = fatigueState.score;
       const changed = previousScore !== score || freshScoreNow() === null;
       // Re-tapping today's current score is not a new check-in.
       if (!changed && !pendingRequest) return;
+
 
       // A reply generated for the old score must not land after the change.
       const streamingMessage = messages.find((message) => message.isStreaming);
@@ -457,11 +514,25 @@ export const useAthenaAssistant = ({
         );
       }
 
+      // Offline: save the score but keep the held request (and its prompt)
+      // waiting. Tapping the score again once back online sends it. Each
+      // change is its own check-in, so a correction (5, then 6) is saved too;
+      // the held request's own key stays free for when it is finally sent.
+      const holdRequest = Boolean(options.holdPendingRequest && pendingRequest);
+
       if (changed) {
         recordCheckInOnce(
-          pendingRequest ? (pendingRequest.checkInKey ?? `pending:${pendingRequest.turnId}`) : `tap:${nextId('checkin')}`,
+          pendingRequest && !holdRequest
+            ? (pendingRequest.checkInKey ?? `pending:${pendingRequest.turnId}`)
+            : `tap:${nextId('checkin')}`,
           score,
         );
+      }
+
+      if (holdRequest) {
+        // Any reply still streaming for the old score was stopped above.
+        if (wasStreaming) setMessages(baseMessages);
+        return;
       }
 
       if (pendingRequest) {
@@ -513,10 +584,13 @@ export const useAthenaAssistant = ({
     ],
   );
 
-  const confirmStaleScore = useCallback(() => {
-    if (fatigueState.score === null) return;
-    selectScore(fatigueState.score);
-  }, [fatigueState.score, selectScore]);
+  const confirmStaleScore = useCallback(
+    (options?: SelectScoreOptions) => {
+      if (fatigueState.score === null) return;
+      selectScore(fatigueState.score, options);
+    },
+    [fatigueState.score, selectScore],
+  );
 
   const skipCheckIn = useCallback(() => {
     // Skipping never turns an old score into today's score: it stays stale

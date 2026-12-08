@@ -4,10 +4,13 @@ import {
   ATHENA_RECOMMENDATION_TOOL_DECLARATIONS,
   executeAthenaRecommendationTool,
   deriveRecipeConstraints,
+  RECIPE_ALLERGEN_KEYS,
+  withDietaryRestrictions,
   type RecipeConstraints,
   type RecommendationRef,
 } from "../utils/athenaRecommendations.js";
 import { getFatigueZone } from "../utils/fatigueScore.js";
+import { ATHENA_MAX_HISTORY_MESSAGES, ATHENA_MAX_MESSAGE_CHARS, ATHENA_MAX_TOTAL_CHARS } from "../utils/athenaLimits.js";
 import { checkGeminiRateLimit, getHeaderValue } from "./rateLimit.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { getSystemInstruction } from "./_lib/athenaPrompt.js";
@@ -124,11 +127,12 @@ const openGeminiStream = (
   });
 
 
-const MAX_HISTORY_MESSAGES = 32;
 // Keep enough prior context for a normal conversation without allowing a
 // public endpoint to forward an unbounded amount of health-related text.
-const MAX_MESSAGE_CHARS = 8000;
-const MAX_TOTAL_CHARS = 60000;
+// The app checks the same limits before sending (utils/athenaLimits.ts).
+const MAX_HISTORY_MESSAGES = ATHENA_MAX_HISTORY_MESSAGES;
+const MAX_MESSAGE_CHARS = ATHENA_MAX_MESSAGE_CHARS;
+const MAX_TOTAL_CHARS = ATHENA_MAX_TOTAL_CHARS;
 // Both transports must send the same model generation configuration.
 const GEMINI_GENERATION_CONFIG = {
   ...ATHENA_GENERATION_SETTINGS,
@@ -183,6 +187,9 @@ const validateRequestBody = (body: GeminiRequestBody): string | null => {
     if (!isValidExcludedIdList(body.context.excludedMovementIds) || !isValidExcludedIdList(body.context.excludedRecipeIds)) {
       return "Invalid context";
     }
+    if (!isValidDietaryRestrictions(body.context.dietaryRestrictions)) {
+      return "Invalid context";
+    }
   }
   return null;
 };
@@ -197,6 +204,30 @@ const isValidExcludedIdList = (value: unknown): boolean =>
   (Array.isArray(value) &&
     value.length <= MAX_EXCLUDED_IDS &&
     value.every((id) => typeof id === "string" && EXCLUDED_ID_PATTERN.test(id)));
+
+// Client-supplied food restrictions are known allergen keys and two flags.
+const VALID_ALLERGEN_KEYS = new Set(RECIPE_ALLERGEN_KEYS);
+const isValidDietaryRestrictions = (value: unknown): boolean => {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  const { excludedAllergens, vegan, vegetarian, ...rest } = value as Record<string, unknown>;
+  if (Object.keys(rest).length > 0) return false;
+  if (vegan !== undefined && typeof vegan !== "boolean") return false;
+  if (vegetarian !== undefined && typeof vegetarian !== "boolean") return false;
+  return (
+    excludedAllergens === undefined ||
+    (Array.isArray(excludedAllergens) &&
+      excludedAllergens.length <= VALID_ALLERGEN_KEYS.size &&
+      excludedAllergens.every((key) => typeof key === "string" && VALID_ALLERGEN_KEYS.has(key)))
+  );
+};
+
+/**
+ * Restrictions for the recipe tool: those read from the history received,
+ * plus any the client found earlier in the chat (history may be trimmed).
+ */
+export const recipeConstraintsFor = (body: Pick<GeminiRequestBody, "history" | "context">) =>
+  withDietaryRestrictions(deriveRecipeConstraints(body.history!), body.context?.dietaryRestrictions ?? undefined);
 
 export interface ClientRecommendationExclusions {
   movement: string[];
@@ -650,7 +681,7 @@ const handleSdkJsonRequest = async (
       executeAthenaRecommendationTool,
       collectPreviousRecommendationRefs(body.history!),
       baseline.suggestionCount,
-      deriveRecipeConstraints(body.history!),
+      recipeConstraintsFor(body),
       clientExclusionsFrom(body.context),
     );
     if (execution.allRecommendationExecutionsFailed) {
@@ -775,7 +806,7 @@ const handleSdkStreamingRequest = async (
       executeAthenaRecommendationTool,
       collectPreviousRecommendationRefs(body.history!),
       baseline.suggestionCount,
-      deriveRecipeConstraints(body.history!),
+      recipeConstraintsFor(body),
       clientExclusionsFrom(body.context),
     );
     if (execution.allRecommendationExecutionsFailed) {
@@ -1018,7 +1049,7 @@ const handleStreamingRequest = async (
       executeAthenaRecommendationTool,
       collectPreviousRecommendationRefs(body.history!),
       baseline.suggestionCount,
-      deriveRecipeConstraints(body.history!),
+      recipeConstraintsFor(body),
       clientExclusionsFrom(body.context),
     );
 
@@ -1202,7 +1233,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
         executeAthenaRecommendationTool,
         collectPreviousRecommendationRefs(body.history!),
         baseline.suggestionCount,
-        deriveRecipeConstraints(body.history!),
+        recipeConstraintsFor(body),
         clientExclusionsFrom(body.context),
       );
       const functionResponseParts = boundedExecution.functionResponseParts;

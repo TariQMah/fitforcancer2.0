@@ -152,6 +152,89 @@ describe('Stage 4: offline', () => {
   });
 });
 
+describe('Stage 4: offline score taps (#96)', () => {
+  it('saves a score tapped offline but holds the food or movement request until back online', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ text: 'Here is a gentle option.', recommendations: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/');
+
+    await user.type(composer(), 'One gentle movement please{Enter}');
+    expect(await screen.findByText(/how is your fatigue today/i)).toBeInTheDocument();
+
+    setOnline(false);
+    await user.click(screen.getByRole('button', { name: 'Set fatigue score to 5' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/so i’ll hold this request/i)).toBeInTheDocument();
+    const history = JSON.parse(window.localStorage.getItem('energy_history') || '[]');
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ score: 5 });
+
+    setOnline(true);
+    expect(screen.queryByText(/so i’ll hold this request/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Set fatigue score to 5' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.context.fatigueScore).toBe(5);
+    expect(body.history.at(-1).content).toBe('One gentle movement please');
+    expect(JSON.parse(window.localStorage.getItem('energy_history') || '[]')).toHaveLength(1);
+  });
+
+  it('stops a reply still streaming for the old score when a score is tapped offline', async () => {
+    const user = userEvent.setup();
+    // The ordinary chat reply never arrives, so it is still in flight at the tap.
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/');
+
+    await user.type(composer(), 'One gentle movement please{Enter}');
+    expect(await screen.findByText(/how is your fatigue today/i)).toBeInTheDocument();
+    await user.type(composer(), 'I had a rough night{Enter}');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    setOnline(false);
+    await user.click(screen.getAllByRole('button', { name: 'Set fatigue score to 6' })[0]);
+    expect(await screen.findByText(/stopped that reply because your fatigue changed to 6\/10/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/so i’ll hold this request/i)).toBeInTheDocument();
+  });
+
+  it('lets a score be corrected while the request is held offline', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ text: 'Here is a gentle option.', recommendations: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/');
+
+    await user.type(composer(), 'One gentle movement please{Enter}');
+    expect(await screen.findByText(/how is your fatigue today/i)).toBeInTheDocument();
+
+    setOnline(false);
+    await user.click(screen.getByRole('button', { name: 'Set fatigue score to 5' }));
+    await user.click(screen.getByRole('button', { name: 'Set fatigue score to 6' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(JSON.parse(window.localStorage.getItem('energy_history') || '[]').at(-1)).toMatchObject({ score: 6 });
+
+    setOnline(true);
+    await user.click(screen.getByRole('button', { name: 'Set fatigue score to 6' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).context.fatigueScore).toBe(6);
+    expect(JSON.parse(window.localStorage.getItem('energy_history') || '[]').at(-1)).toMatchObject({ score: 6 });
+  });
+});
+
 describe('Stage 4: safe app updates', () => {
   it('applies a waiting update only on an empty Athena home screen, never mid-draft or mid-conversation', async () => {
     const user = userEvent.setup();

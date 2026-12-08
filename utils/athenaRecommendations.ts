@@ -1,5 +1,5 @@
 import { ATHENA_RECIPE_INGREDIENTS } from "./athenaRecipeIngredients.js";
-import type { ChatContext, Recipe } from "../types";
+import type { ChatContext, DietaryRestrictions, Recipe } from "../types";
 
 export type RecommendationKind = "movement" | "recipe";
 export type RecommendationRef = { kind: RecommendationKind; id: string };
@@ -12,6 +12,7 @@ const ALLERGENS: Record<string, RegExp> = {
   wheat: /wheat|gluten|flour|bread|toast|spaghetti|fettuccine|oats|milo|horlicks/,
   sesame: /sesame|tahini/, soy: /soy|soya|tofu/,
 };
+export const RECIPE_ALLERGEN_KEYS: readonly string[] = Object.keys(ALLERGENS);
 const ALLERGEN_NAMES: Record<string, RegExp> = { ...ALLERGENS,
   peanut: /peanuts?|nuts?/,
   milk: /milk|dairy|lactose/, wheat: /wheat|gluten|coeliac|celiac/,
@@ -25,6 +26,13 @@ const MEAL_IDS = new Set(['5','6','7','8','9','13','17']);
 // Existing catalogue options with protein ingredients; not a nutrient-content guarantee.
 const PROTEIN_IDS = new Set(['1','5','8','9','11','12','13','14','17']);
 
+// True when any mention of the diet is not itself negated. Checking each
+// mention keeps "I'm vegan. My partner is not vegan" (or a held request joined
+// with a later message) from cancelling the person's own restriction.
+const statesDiet = (text: string, diet: 'vegan' | 'vegetarian'): boolean =>
+  [...text.matchAll(new RegExp(`\\b${diet}\\b`, 'g'))]
+    .some(match => !/\bnot\s+(?:a\s+)?$/.test(text.slice(Math.max(0, (match.index || 0) - 8), match.index)));
+
 // Conservatively retain explicit food restrictions from user turns. Model prose
 // cannot remove them. This screens listed ingredients, not manufacturing labels
 // or cross-contact, and must never be presented as allergy certification.
@@ -33,8 +41,8 @@ export const deriveRecipeConstraints = (history: readonly { role: string; conten
   for (const turn of history) {
     if (turn.role !== 'user') continue;
     const text = turn.content.toLowerCase();
-    if (/\bvegan\b/.test(text) && !/not (?:a )?vegan/.test(text)) result.vegan = true;
-    if (/\bvegetarian\b/.test(text) && !/not (?:a )?vegetarian/.test(text)) result.vegetarian = true;
+    if (statesDiet(text, 'vegan')) result.vegan = true;
+    if (statesDiet(text, 'vegetarian')) result.vegetarian = true;
     const clauses = text.split(/\b(?:but|however|although)\b|[.;!?]/);
     for (const [name, pattern] of Object.entries(ALLERGEN_NAMES)) {
       const ingredient = `\\b(?:${pattern.source})\\b`;
@@ -77,6 +85,32 @@ export const deriveRecipeConstraints = (history: readonly { role: string; conten
   }
   if (allergens.size) result.excludedAllergens = [...allergens];
   return result;
+};
+
+/** The food-safety part of the constraints: allergens and vegan/vegetarian. */
+export const dietaryRestrictionsFrom = (constraints: RecipeConstraints): DietaryRestrictions => ({
+  ...(constraints.excludedAllergens?.length ? { excludedAllergens: [...constraints.excludedAllergens] } : {}),
+  ...(constraints.vegan ? { vegan: true } : {}),
+  ...(constraints.vegetarian ? { vegetarian: true } : {}),
+});
+
+/**
+ * Adds restrictions the client found in the whole chat to those read from the
+ * (possibly trimmed) history. It only ever adds: nothing the person said in
+ * the history can be removed this way.
+ */
+export const withDietaryRestrictions = (
+  constraints: RecipeConstraints,
+  restrictions: DietaryRestrictions | undefined,
+): RecipeConstraints => {
+  if (!restrictions) return constraints;
+  const allergens = new Set([...(constraints.excludedAllergens ?? []), ...(restrictions.excludedAllergens ?? [])]);
+  return {
+    ...constraints,
+    ...(allergens.size ? { excludedAllergens: [...allergens] } : {}),
+    ...(constraints.vegan || restrictions.vegan ? { vegan: true } : {}),
+    ...(constraints.vegetarian || restrictions.vegetarian ? { vegetarian: true } : {}),
+  };
 };
 
 const recipeMatchesConstraints = (id: string, constraints: RecipeConstraints): boolean => {
