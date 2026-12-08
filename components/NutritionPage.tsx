@@ -5,7 +5,7 @@ import { RECIPES } from '../constants';
 import { Recipe } from '../types';
 import NutritionCard from './NutritionCard';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
-import { useRadioGroupKeyboard } from '/../hooks/useRadioGroupKeyboard';
+import { useRadioGroupKeyboard } from '../hooks/useRadioGroupKeyboard';
 
 interface NutritionPageProps {
   fatigueZone: '🟢 Green' | '🟡 Yellow' | '🔴 Red' | null;
