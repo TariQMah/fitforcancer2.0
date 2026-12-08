@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import NutritionPage from '../components/NutritionPage';
@@ -42,5 +43,31 @@ describe('Nutrition UX', () => {
       'The "Crash" Shake',
       'Hydrating Watermelon & Mint Cooler',
     ]);
+  });
+
+  it('keeps focus in the recipe dialog when Tabbing straight after opening', async () => {
+    renderNutritionPage();
+
+    const user = userEvent.setup();
+    const viewRecipeButtons = screen.getAllByRole('button', { name: /View Recipe/i });
+    await user.click(viewRecipeButtons[0]);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveFocus();
+
+    const focusable = dialog.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    const firstElement = focusable[0] as HTMLElement;
+    const lastElement = focusable[focusable.length - 1] as HTMLElement;
+
+    // Shift+Tab straight after opening wraps to the last element.
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(lastElement).toHaveFocus();
+
+    // Tab straight after opening moves to the first element.
+    dialog.focus();
+    await user.tab();
+    expect(firstElement).toHaveFocus();
   });
 });
