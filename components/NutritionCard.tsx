@@ -54,7 +54,7 @@ const NutritionCard: React.FC<NutritionCardProps> = ({ recipe }) => {
     const lastElement = focusableElements[focusableElements.length - 1] as HTMLElement;
 
     if (e.shiftKey) {
-      if (document.activeElement === firstElement) {
+      if (document.activeElement === firstElement || document.activeElement === modalRef.current) {
         lastElement.focus();
         e.preventDefault();
       }
