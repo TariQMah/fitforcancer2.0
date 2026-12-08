@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { MOVEMENTS } from '../movements';
 import MovementCard from './MovementCard';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { useRadioGroupKeyboard } from '../hooks/useRadioGroupKeyboard';
 
 interface ExercisePageProps {
   fatigueScore?: number | null;
@@ -11,6 +12,8 @@ interface ExercisePageProps {
   isMyelomaPatient: boolean;
   onExerciseZoneFilterChange: (zone: '🟢 Green' | '🟡 Yellow' | '🔴 Red' | 'All') => void;
 }
+
+const ZONE_OPTIONS = ['All', '🟢 Green', '🟡 Yellow', '🔴 Red'] as const;
 
 const ExercisePage: React.FC<ExercisePageProps> = ({
   fatigueZone,
@@ -38,6 +41,9 @@ const ExercisePage: React.FC<ExercisePageProps> = ({
     onExerciseZoneFilterChange(zone);
   };
 
+  const checkedZone = exerciseZoneFilter === 'All' ? 'All' : (exerciseZoneFilter ?? fatigueZone ?? null);
+  const checkedZoneIndex = checkedZone === null ? -1 : ZONE_OPTIONS.indexOf(checkedZone);
+  const zoneRadioGroup = useRadioGroupKeyboard(ZONE_OPTIONS, checkedZoneIndex, changeExerciseZoneFilter);
   const filteredMovements = MOVEMENTS.filter((movement) => {
     if (movement.id === athenaTarget?.id) return true;
     if (exerciseZoneFilter === 'All' || !currentExerciseZone) return true;
@@ -113,11 +119,12 @@ const ExercisePage: React.FC<ExercisePageProps> = ({
             role="radio"
             aria-checked={exerciseZoneFilter === 'All'}
             onClick={() => changeExerciseZoneFilter('All')}
+            {...zoneRadioGroup.getButtonProps(0)}
             className={`min-h-[44px] px-3 py-1 rounded-full text-xs font-bold transition-colors ${exerciseZoneFilter === 'All' ? 'bg-white shadow-sm text-slate-900 border border-slate-200' : 'text-slate-400 hover:text-slate-600'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-nav)] focus-visible:ring-offset-2`}
           >
             All
           </button>
-          {(['🟢 Green', '🟡 Yellow', '🔴 Red'] as const).map((zone) => {
+          {ZONE_OPTIONS.slice(1).map((zone, zoneIndex) => {
             const isActive = exerciseZoneFilter === zone || (exerciseZoneFilter === null && fatigueZone === zone);
             return (
               <button
@@ -126,6 +133,7 @@ const ExercisePage: React.FC<ExercisePageProps> = ({
                 role="radio"
                 aria-checked={isActive}
                 onClick={() => changeExerciseZoneFilter(exerciseZoneFilter === zone ? 'All' : zone)}
+                {...zoneRadioGroup.getButtonProps(zoneIndex + 1)}
                 className={`min-h-[44px] px-3 py-1 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 ${isActive ? 'bg-white shadow-sm text-slate-900 border border-slate-200' : 'text-slate-400 hover:text-slate-600'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-nav)] focus-visible:ring-offset-2`}
               >
                 {zone}
