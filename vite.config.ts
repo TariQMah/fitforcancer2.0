@@ -14,37 +14,44 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
-        injectRegister: 'auto',
+        // 'prompt' never hard-reloads the page by itself. A new version waits
+        // until hooks/usePwaUpdate.ts finds a safe moment (no conversation,
+        // no draft) or the app is fully closed and reopened.
+        registerType: 'prompt',
+        // Registration happens in hooks/usePwaUpdate.ts.
+        injectRegister: false,
+        // Icons are already in the precache via globPatterns.
+        includeManifestIcons: false,
         devOptions: {
           enabled: false,
         },
-        includeAssets: ['logo.png', 'favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
         manifest: {
-          name: 'Fit For Cancer',
-          short_name: 'FitForCancer',
-          description: 'Evidence-based exercise and nutrition support for cancer recovery.',
-          theme_color: '#00D1FF',
+          name: 'Fit for Cancer',
+          short_name: 'Fit for Cancer',
+          description: 'Talk with Athena about your treatment day, and find low-effort food, gentle movement and Australian support resources.',
+          id: '/',
+          start_url: '/',
+          scope: '/',
+          display: 'standalone',
+          lang: 'en-AU',
+          theme_color: '#FAF7F2',
+          background_color: '#FAF7F2',
           icons: [
-            {
-              src: 'logo.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: 'logo.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
+            { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: '/maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
-        workbox: {
-          cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp}'],
-          skipWaiting: true,
-          runtimeCaching: [
-        ],
+        strategies: 'injectManifest',
+        srcDir: '.',
+        filename: 'sw.ts',
+        injectManifest: {
+          // App shell plus the bundled catalogue (recipes, movements and
+          // resources ship inside the JavaScript) and their images.
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff2}'],
+          // The admin page's code is never stored for offline use.
+          globIgnores: ['**/BaselinePage-*.js'],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         },
       }),
     ],
