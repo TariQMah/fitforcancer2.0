@@ -22,6 +22,13 @@ The project is built from lived experience, is free for users, and has no paid f
 
 > Fit For Cancer does not replace an oncology team, GP, dietitian, physiotherapist or other qualified health professional. ATHENA provides general information and practical support, not diagnosis or treatment decisions.
 
+## See it in action
+
+<p align="center">
+  <img src="media/video/fitforcancer-walkthrough.gif" width="480" alt="A 30-second walkthrough. Someone types to Athena that they had a rough treatment day and asks for comfort food. Athena replies kindly with two low-effort recipes from the app, Creamed Rice Cup and Custard and Pear Cup, and one opens into its recipe. A diagram then shows how it works: you check in, Athena understands, the app's own library and rules pick what is allowed, and you get gentle ideas. It ends with the Movement, Food and Energy Bank pages and the fitforcancer.com.au address.">
+</p>
+<p align="center"><sub>30-second walkthrough with made-up example data. <a href="https://github.com/cre8tivoz/fitforcancer2.0/raw/main/media/video/fitforcancer-walkthrough.mp4">Download the full-quality MP4</a>.</sub></p>
+
 ## Fresh look (December 2026)
 
 The app has just had a full visual refresh. In short:
