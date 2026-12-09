@@ -127,10 +127,17 @@ const AthenaAssistantPage: React.FC<AthenaAssistantPageProps> = ({
     trackPageView(location.pathname);
   }, [location.pathname]);
 
-  // If another tab clears saved data, reset the local prompt/skip flags too.
+  const speech = UseSpeech((transcript) => {
+    setInput((current) => [current, transcript].filter(Boolean).join(' '));
+  });
+  const { cancelListening } = speech;
+
+  // If another tab clears saved data, reset the local prompt/skip flags too,
+  // and drop any dictation in progress so it cannot refill the cleared draft.
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (!isSavedDataClearEvent(event)) return;
+      cancelListening();
       clearCancerTypePromptDismissed();
       setCancerTypePromptDismissed(false);
       setWelcomeCheckInSkipped(false);
@@ -138,11 +145,8 @@ const AthenaAssistantPage: React.FC<AthenaAssistantPageProps> = ({
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [cancelListening]);
 
-  const speech = UseSpeech((transcript) => {
-    setInput((current) => [current, transcript].filter(Boolean).join(' '));
-  });
 
   // The carer PDF opens in a new tab so iOS Safari never unloads this chat.
   const { generating: generatingPdf, handleGenerate: handleGeneratePdf } = usePdfGenerating({
@@ -217,7 +221,7 @@ const AthenaAssistantPage: React.FC<AthenaAssistantPageProps> = ({
   };
 
   const handleClearSavedData = () => {
-    speech.stopListening();
+    speech.cancelListening();
     setActiveDetailRef(null);
     setInlinePicker(false);
     setWelcomeCheckInSkipped(false);
@@ -226,7 +230,7 @@ const AthenaAssistantPage: React.FC<AthenaAssistantPageProps> = ({
   };
 
   const handleStartNewConversation = () => {
-    speech.stopListening();
+    speech.cancelListening();
     setActiveDetailRef(null);
     reset();
   };
@@ -525,6 +529,11 @@ const AthenaAssistantPage: React.FC<AthenaAssistantPageProps> = ({
             <p id="athena-message-length" role="status" className="mt-2 text-xs text-slate-600">
               That’s a bit long for one message. Could you shorten it, or send it in two parts? (
               {input.trim().length.toLocaleString('en-AU')} of {ATHENA_MAX_MESSAGE_CHARS.toLocaleString('en-AU')} characters)
+            </p>
+          )}
+          {speech.error && (
+            <p role="status" className="mt-2 text-xs text-slate-600">
+              {speech.error}
             </p>
           )}
         </div>
